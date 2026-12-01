@@ -42,11 +42,12 @@ function show(p){
  const root=el('cursos');root.replaceChildren();if(!p.cursos.length){root.textContent='No hay cursos asignados.';return}
  for(const c of p.cursos){
   const a=document.createElement('article'),h=document.createElement('h2'),d=document.createElement('p');h.textContent=c.titulo;d.textContent=c.descripcion;a.append(h,d);
-  const grupos=[['Biblioteca',c.materiales],['Actividades',c.actividades],['Evaluaciones',c.evaluaciones],...(p.calificacionesHabilitadas===true?[['Calificaciones',[]]]:[])];
+  const grupos=[['Biblioteca',c.materiales],['Actividades',c.actividades],['Evaluaciones',c.evaluaciones],...(p.calificacionesHabilitadas===true?[['Calificaciones',[]]]:[]),...(p.asistenciaHabilitada===true?[['Asistencia',[]]]:[])];
   for(const [titulo,items] of grupos){const section=document.createElement('section'),head=document.createElement('h3');head.textContent=titulo;section.append(head);
    const actividades=titulo==='Actividades',edicion=p.rol==='DOCENTE'&&p.actividadesEdicion===true;
    if(titulo==='Evaluaciones'&&p.evaluacionesHabilitadas===true){renderEvaluaciones(section,c,p);a.append(section);continue}
    if(titulo==='Calificaciones'){renderCalificaciones(section,c,p);a.append(section);continue}
+   if(titulo==='Asistencia'){renderAsistencia(section,c,p);a.append(section);continue}
    if(actividades&&edicion)formularioActividad(section,c);
    if(!Array.isArray(items)||!items.length){const empty=document.createElement('p');empty.textContent='No hay registros disponibles.';section.append(empty)}
    else for(const m of items){if(actividades){filaActividad(section,c,m,edicion,p.actividadesGestion===true,p.entregasHabilitadas===true,p.rol);continue}const line=document.createElement('p');line.textContent=m.titulo+(m.estado?' · '+m.estado:typeof m.publicado==='boolean'?' · '+(m.publicado?'Publicado':'Borrador'):'');section.append(line)}
@@ -118,6 +119,31 @@ function renderCalificaciones(section,c,p){
   function render(){filtered=filtro?.value?r.registros.filter(x=>x.alumnoId===filtro.value):r.registros;detalle.replaceChildren(crearElemento('h4','Historial de evaluaciones'));exportar.disabled=!filtered.length;if(!filtered.length){detalle.append(crearElemento('p','No hay evaluaciones publicadas.'));return}tabla(detalle,[...(docente?['Alumno']:[]),'Evaluación','Estado','Entrega','Calificación','Nota / 10'],filtered.map(x=>[...(docente?[x.alumnoId]:[]),x.evaluacion,estado(x.estado),fecha(x.fechaEntrega),fecha(x.fechaCalificacion),nota(x.nota)]))}
   if(filtro)filtro.onchange=render;exportar.onclick=()=>{if(!vigente()||!filtered.length)return;const blob=new Blob([csvCalificaciones(filtered)],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=crearElemento('a');a.download='HISJB-Calificaciones-Piloto.csv';a.href=url;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)};render();
  }catch(e){if(vigente())box.replaceChildren(crearElemento('p',e.message))}finally{button.disabled=false}};
+}
+
+function renderAsistencia(section,c,p){
+ const n=generation,docente=p.rol==='DOCENTE',root=crearElemento('div'),menu=crearElemento('div'),box=crearElemento('div');root.append(menu,box);section.append(root);
+ const vigente=()=>n===generation&&root.isConnected;
+ const call=(path,args={})=>api('asistencia/'+path,{cursoId:c.id,...args});
+ const label=s=>({PRESENTE:'Presente',AUSENTE:'Ausente',TARDANZA:'Tardanza',JUSTIFICADO:'Justificado'}[s]||s);
+ const date=s=>s.split('-').reverse().join('/');
+ const estados=['PRESENTE','AUSENTE','TARDANZA','JUSTIFICADO'];
+ const btn=(parent,t,fn)=>{const b=crearElemento('button',t);b.type='button';b.onclick=fn;parent.append(b);return b};
+ const status=s=>{if(vigente())el('estado').textContent=s};
+ let datos=null,seq=0;
+ async function cargar(t){const k=++seq;box.replaceChildren(crearElemento('p','Consultando asistencia…'));try{const r=await call('listar');if(!vigente()||k!==seq)return;datos=r;if(t==='crear')formulario();else historial()}catch(e){if(vigente()&&k===seq)box.replaceChildren(crearElemento('p',e.message))}}
+ function tabla(parent,heads,rows){const wrap=crearElemento('div');wrap.style.overflowX='auto';const t=crearElemento('table'),th=crearElemento('thead'),tb=crearElemento('tbody'),tr=crearElemento('tr');heads.forEach(x=>{const h=crearElemento('th',x);h.scope='col';tr.append(h)});th.append(tr);rows.forEach(row=>{const tr=crearElemento('tr');row.forEach(x=>tr.append(crearElemento('td',String(x))));tb.append(tr)});t.append(th,tb);wrap.append(t);parent.append(wrap)}
+ function historial(){box.replaceChildren(crearElemento('h4',docente?'Registro y resumen de asistencia':'Mi historial de asistencia'),crearElemento('p','El porcentaje muestra presentes sobre encuentros registrados; no determina aprobación. Tardanzas y justificaciones se informan por separado.'));
+  if(!datos.resumen.length){box.append(crearElemento('p','No hay alumnos habilitados.'));return}
+  tabla(box,[...(docente?['Alumno']:[]),'Encuentros','Presentes','Ausentes','Tardanzas','Justificados','Presentes (%)'],datos.resumen.map(x=>[...(docente?[x.alumnoId]:[]),x.total,x.conteo.PRESENTE,x.conteo.AUSENTE,x.conteo.TARDANZA,x.conteo.JUSTIFICADO,x.porcentajePresentes??'—']));
+  box.append(crearElemento('h4','Encuentros registrados'));if(!datos.encuentros.length){box.append(crearElemento('p','Todavía no hay registros de asistencia.'));return}
+  for(const e of datos.encuentros){const card=crearElemento('section');card.append(crearElemento('h4',e.titulo+' · '+date(e.fecha)));tabla(card,[...(docente?['Alumno']:[]),'Estado'],e.registros.map(r=>[...(docente?[r.alumnoId]:[]),label(r.estado)]));if(docente&&datos.alumnos.length===e.registros.length&&datos.alumnos.length>0)btn(card,'Corregir asistencia',()=>formulario(e));box.append(card)}
+ }
+ function formulario(e){box.replaceChildren(crearElemento('h4',e?'Corregir asistencia':'Registrar encuentro'));if(!datos.alumnos.length){box.append(crearElemento('p','No hay alumnos habilitados.'));return}const f=crearElemento('form');f.className='activity-form';box.append(f);let titulo,fecha;if(e){f.append(crearElemento('p',e.titulo+' · '+date(e.fecha)))}else{titulo=campo(f,'Título del encuentro','text',120);fecha=campo(f,'Fecha','date');fecha.max=new Date(Date.now()-10800000).toISOString().slice(0,10);fecha.value=fecha.max}
+  const controles=datos.alumnos.map(id=>{const card=crearElemento('label',id),s=crearElemento('select'),vac=crearElemento('option','Seleccionar estado…');vac.value='';s.required=true;s.append(vac);for(const st of estados){const o=crearElemento('option',label(st));o.value=st;s.append(o)}if(e)s.value=e.registros.find(r=>r.alumnoId===id)?.estado||'';card.append(s);f.append(card);return {id,s}});
+  const submit=crearElemento('button',e?'Guardar corrección':'Guardar asistencia');submit.type='submit';f.append(submit);btn(f,'Cancelar',historial);f.onsubmit=async ev=>{ev.preventDefault();if(!f.reportValidity()||!confirm(e?'¿Confirmar corrección del registro de prueba?':'¿Registrar la asistencia de este encuentro de prueba?'))return;submit.disabled=true;try{const registros=controles.map(x=>({alumnoId:x.id,estado:x.s.value}));await call(e?'corregir':'crear',{...(e?{id:e.id,version:e.version}:{titulo:titulo.value,fecha:fecha.value}),registros,confirmacion:true});if(vigente()){status('Asistencia registrada');await cargar('historial')}}catch(err){status(err.message)}finally{submit.disabled=false}};
+ }
+ btn(menu,docente?'Ver registro de asistencia':'Ver mi asistencia',()=>cargar('historial'));if(docente)btn(menu,'Registrar encuentro',()=>cargar('crear'));
 }
 
 start();
