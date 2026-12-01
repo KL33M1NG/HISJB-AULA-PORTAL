@@ -42,10 +42,11 @@ function show(p){
  const root=el('cursos');root.replaceChildren();if(!p.cursos.length){root.textContent='No hay cursos asignados.';return}
  for(const c of p.cursos){
   const a=document.createElement('article'),h=document.createElement('h2'),d=document.createElement('p');h.textContent=c.titulo;d.textContent=c.descripcion;a.append(h,d);
-  const grupos=[['Biblioteca',c.materiales],['Actividades',c.actividades],['Evaluaciones',c.evaluaciones]];
+  const grupos=[['Biblioteca',c.materiales],['Actividades',c.actividades],['Evaluaciones',c.evaluaciones],...(p.calificacionesHabilitadas===true?[['Calificaciones',[]]]:[])];
   for(const [titulo,items] of grupos){const section=document.createElement('section'),head=document.createElement('h3');head.textContent=titulo;section.append(head);
    const actividades=titulo==='Actividades',edicion=p.rol==='DOCENTE'&&p.actividadesEdicion===true;
    if(titulo==='Evaluaciones'&&p.evaluacionesHabilitadas===true){renderEvaluaciones(section,c,p);a.append(section);continue}
+   if(titulo==='Calificaciones'){renderCalificaciones(section,c,p);a.append(section);continue}
    if(actividades&&edicion)formularioActividad(section,c);
    if(!Array.isArray(items)||!items.length){const empty=document.createElement('p');empty.textContent='No hay registros disponibles.';section.append(empty)}
    else for(const m of items){if(actividades){filaActividad(section,c,m,edicion,p.actividadesGestion===true,p.entregasHabilitadas===true,p.rol);continue}const line=document.createElement('p');line.textContent=m.titulo+(m.estado?' · '+m.estado:typeof m.publicado==='boolean'?' · '+(m.publicado?'Publicado':'Borrador'):'');section.append(line)}
@@ -89,6 +90,34 @@ function renderEvaluaciones(section,c,p){
  async function bandeja(){heading('Corregir y calificar');const disponibles=evaluaciones.filter(e=>e.origen==='D1'&&e.estado==='PUBLICADO');if(!disponibles.length){box.append(crearElemento('p','No hay evaluaciones publicadas.'));return}const s=select(box,'Evaluación',disponibles.map(e=>e.titulo)),result=crearElemento('div');box.append(result);s.onchange=async()=>{const e=disponibles[Number(s.value)];if(s.value==='')return result.replaceChildren();const elegido=s.value;try{const r=await call('intentos',{evaluacionId:e.id});if(!vigente()||elegido!==s.value||!result.isConnected)return;result.replaceChildren(crearElemento('p',`${r.intentos.length} entregas · ${r.intentos.filter(i=>i.estado==='PENDIENTE_REVISION').length} pendientes · ${r.intentos.filter(i=>i.estado==='CORREGIDA').length} corregidas`));for(const i of r.intentos){const row=crearElemento('section');row.append(crearElemento('p',`${i.alumno_id} · ${new Date(i.fecha).toLocaleString('es-AR')} · ${i.estado==='CORREGIDA'?'Corregida · Nota: '+i.nota:'Pendiente de revisión'}`));button(row,i.estado==='CORREGIDA'?'Ver corrección':'Corregir evaluación',guard(()=>verIntento(e,i.id)));result.append(row)}}catch(e){message(e.message)}}}
  async function verIntento(e,id){const r=await call('intento',{evaluacionId:e.id,intentoId:id});if(!vigente())return;const x=r.intento;heading(e.titulo);button(box,docente?'Volver al listado':'Volver a evaluaciones',docente?bandeja:lista);if(x.estado==='CORREGIDA')box.append(crearElemento('p',`Nota: ${x.nota}/10 · Puntaje: ${x.puntaje}/${x.maximo}`));else box.append(crearElemento('p','Pendiente de revisión'));const f=crearElemento('form');f.className='activity-form';const revisiones=[];x.preguntas.forEach((q,j)=>{const card=mostrarPregunta(f,q,j,x.respuestas[j],docente);if(q.tipo!=='ABIERTA')return;if(x.estado==='CORREGIDA'){const rr=x.revision?.find(r=>r.indice===j);if(rr)card.append(crearElemento('p',`Puntaje: ${rr.puntaje}/${q.puntaje}`),crearElemento('p','Devolución: '+rr.devolucion));return}if(docente){const puntaje=campo(card,'Puntaje asignado','number');puntaje.min='0';puntaje.max=String(q.puntaje);puntaje.step='0.1';const devolucion=campo(card,'Devolución','textarea',1000);revisiones.push(()=>({indice:j,puntaje:Number(puntaje.value),devolucion:devolucion.value}))}});box.append(f);if(docente&&x.estado!=='CORREGIDA'){f.append(crearElemento('p',`Puntaje automático: ${x.puntaje}/${x.maximo}`));const b=crearElemento('button','Confirmar nota y publicar');b.type='submit';f.append(b);f.onsubmit=async ev=>{ev.preventDefault();if(!f.reportValidity()||!confirm('¿Confirmar y publicar la nota de esta evaluación ficticia?'))return;b.disabled=true;try{await call('corregir',{evaluacionId:e.id,intentoId:id,version:x.version,revision:revisiones.map(fn=>fn()),confirmacion:true});await verIntento(e,id)}catch(e){message(e.message)}finally{b.disabled=false}}}}
  if(docente){button(menu,'Mis evaluaciones',lista);button(menu,'Crear evaluación',crear);button(menu,'Corregir y calificar',bandeja)}lista();
+}
+
+// Libro de calificaciones V8.6 (consulta y exportación autorizada, sin escritura).
+function celdaCsvCalificaciones(value){
+ let s=String(value??'');if(typeof value==='string'&&/^[\s\uFEFF]*[=+\-@\t\r\n]/.test(s))s="'"+s;
+ return '"'+s.replaceAll('"','""')+'"';
+}
+function csvCalificaciones(registros){
+ const rows=[['Alumno','Evaluación','Estado','Fecha de entrega','Fecha de calificación','Nota / 10','Puntaje','Máximo'],...registros.map(r=>[r.alumnoId,r.evaluacion,r.estado,r.fechaEntrega,r.fechaCalificacion,r.nota,r.puntaje,r.maximo])];
+ return '\uFEFF'+rows.map(row=>row.map(celdaCsvCalificaciones).join(';')).join('\r\n');
+}
+function renderCalificaciones(section,c,p){
+ const n=generation,docente=p.rol==='DOCENTE',box=crearElemento('div'),button=crearElemento('button',docente?'Ver libro de calificaciones':'Ver mis calificaciones');button.type='button';section.append(button,box);
+ const vigente=()=>n===generation&&box.isConnected;
+ const estado=s=>({CALIFICADA:'Calificada',PENDIENTE_REVISION:'Pendiente de revisión',NO_ABIERTA:'Aún no disponible',SIN_ENTREGA:'Sin entrega',SIN_ENTREGA_VENCIDA:'Sin entrega · cerrada',SIN_EVALUACIONES:'Sin evaluaciones',CALIFICACIONES_COMPLETAS:'Calificaciones completas',EN_CURSO:'En curso'}[s]||s);
+ const fecha=s=>s?new Date(s).toLocaleString('es-AR',{timeZone:'America/Argentina/Catamarca'}):'—';
+ const nota=x=>x===null?'—':String(x).replace('.',',');
+ function tabla(parent,head,rows){const wrap=crearElemento('div');wrap.style.overflowX='auto';const t=crearElemento('table'),thead=crearElemento('thead'),body=crearElemento('tbody'),h=crearElemento('tr');head.forEach(v=>{const x=crearElemento('th',v);x.scope='col';h.append(x)});thead.append(h);rows.forEach(row=>{const tr=crearElemento('tr');row.forEach(v=>tr.append(crearElemento('td',v)));body.append(tr)});t.append(thead,body);wrap.append(t);parent.append(wrap)}
+ button.onclick=async()=>{button.disabled=true;box.replaceChildren(crearElemento('p','Consultando calificaciones…'));try{
+  const r=await api('calificaciones/listar',{cursoId:c.id});if(!vigente())return;box.replaceChildren(crearElemento('h4',docente?'Resumen por alumno':'Mi historial académico'),crearElemento('p',r.criterioPromedio));
+  if(!r.resumen.length){box.append(crearElemento('p','No hay alumnos habilitados.'));return}
+  tabla(box,[...(docente?['Alumno']:[]),'Calificadas','Pendientes','Sin entrega','Por abrir','Promedio / 10','Estado'],r.resumen.map(x=>[...(docente?[x.alumnoId]:[]),`${x.calificadas}/${x.total}`,String(x.pendientes),String(x.sinEntrega),String(x.noAbiertas),nota(x.promedio),estado(x.estado)]));
+  const controls=crearElemento('div'),detalle=crearElemento('div');box.append(controls,detalle);let filtered=r.registros;
+  let filtro;if(docente){const label=crearElemento('label','Filtrar por alumno'),s=crearElemento('select');const all=crearElemento('option','Todos los alumnos');all.value='';s.append(all);r.resumen.forEach(x=>{const o=crearElemento('option',x.alumnoId);o.value=x.alumnoId;s.append(o)});label.append(s);controls.append(label);filtro=s}
+  const exportar=crearElemento('button','Exportar CSV para Excel');exportar.type='button';controls.append(exportar);
+  function render(){filtered=filtro?.value?r.registros.filter(x=>x.alumnoId===filtro.value):r.registros;detalle.replaceChildren(crearElemento('h4','Historial de evaluaciones'));exportar.disabled=!filtered.length;if(!filtered.length){detalle.append(crearElemento('p','No hay evaluaciones publicadas.'));return}tabla(detalle,[...(docente?['Alumno']:[]),'Evaluación','Estado','Entrega','Calificación','Nota / 10'],filtered.map(x=>[...(docente?[x.alumnoId]:[]),x.evaluacion,estado(x.estado),fecha(x.fechaEntrega),fecha(x.fechaCalificacion),nota(x.nota)]))}
+  if(filtro)filtro.onchange=render;exportar.onclick=()=>{if(!vigente()||!filtered.length)return;const blob=new Blob([csvCalificaciones(filtered)],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=crearElemento('a');a.download='HISJB-Calificaciones-Piloto.csv';a.href=url;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)};render();
+ }catch(e){if(vigente())box.replaceChildren(crearElemento('p',e.message))}finally{button.disabled=false}};
 }
 
 start();
