@@ -1,15 +1,32 @@
 const el=id=>document.getElementById(id);let generation=0,token=null;
 async function api(path,body){if(!/^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(window.AULA_API||''))throw Error('Portal aún no configurado');const r=await fetch(window.AULA_API+'/'+path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body||{}),credentials:'omit'});const j=await r.json();if(!r.ok||j.ok===false)throw Error(j.error||'Sesión no disponible');return j}
+function crearElemento(tag,text){const x=document.createElement(tag);if(text!==undefined)x.textContent=text;return x}
+function campo(form,label,type,max){const l=crearElemento('label',label),x=crearElemento(type==='textarea'?'textarea':'input');if(type!=='textarea')x.type=type;x.required=true;if(max)x.maxLength=max;l.append(x);form.append(l);return x}
+async function cambioActividad(path,body,b,n){if(n!==generation||!token)return;b.disabled=true;try{await api(path,body);if(n!==generation)return;const r=await api('perfil');if(n!==generation)return;show(r.perfil);el('estado').textContent='Actividad '+(path.endsWith('crear')?'guardada en borrador':'publicada')}catch(e){if(n===generation)el('estado').textContent=e.message+' · Actualizá antes de volver a intentar.'}finally{b.disabled=false}}
+function formularioActividad(section,c){
+ const n=generation,f=crearElemento('form'),h=crearElemento('h4','Crear actividad en borrador');f.className='activity-form';f.append(h);
+ const titulo=campo(f,'Título','text',150),consigna=campo(f,'Consigna','textarea',2000),vencimiento=campo(f,'Vencimiento','date');
+ const b=crearElemento('button','Guardar borrador');b.type='submit';f.append(b);f.onsubmit=e=>{e.preventDefault();if(!f.reportValidity())return;cambioActividad('actividades/crear',{cursoId:c.id,titulo:titulo.value,consigna:consigna.value,vencimiento:vencimiento.value},b,n)};section.append(f)
+}
+function filaActividad(section,c,m,edicion){
+ const a=crearElemento('div');a.className='activity-row';a.append(crearElemento('h4',m.titulo),crearElemento('p',m.estado==='PUBLICADO'?'Publicada':'Borrador'));
+ if(m.consigna)a.append(crearElemento('p',m.consigna));
+ if(typeof m.vencimiento==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(m.vencimiento))a.append(crearElemento('p','Vencimiento: '+m.vencimiento.split('-').reverse().join('/')));
+ if(edicion&&m.origen==='D1'&&m.estado==='BORRADOR'&&Number.isSafeInteger(m.version)){const n=generation,b=crearElemento('button','Publicar actividad');b.type='button';b.onclick=()=>{if(confirm('¿Publicar esta actividad de prueba?'))cambioActividad('actividades/publicar',{cursoId:c.id,id:m.id,version:m.version,confirmacion:true},b,n)};a.append(b)}
+ section.append(a)
+}
 function show(p){
  if(!['DOCENTE','ALUMNO'].includes(p?.rol)||!Array.isArray(p.cursos))throw Error('Perfil no disponible');
- el('login').hidden=true;el('panel').hidden=false;el('titulo').textContent=p.rol==='DOCENTE'?'Panel docente':'Panel alumno';el('estado').textContent='Identidad verificada · Piloto de solo lectura';
+ el('login').hidden=true;el('panel').hidden=false;el('titulo').textContent=p.rol==='DOCENTE'?'Panel docente':'Panel alumno';el('estado').textContent=p.actividadesEdicion===true?'Identidad verificada · Piloto académico':'Identidad verificada · Piloto de solo lectura';
  const root=el('cursos');root.replaceChildren();if(!p.cursos.length){root.textContent='No hay cursos asignados.';return}
  for(const c of p.cursos){
   const a=document.createElement('article'),h=document.createElement('h2'),d=document.createElement('p');h.textContent=c.titulo;d.textContent=c.descripcion;a.append(h,d);
   const grupos=[['Biblioteca',c.materiales],['Actividades',c.actividades],['Evaluaciones',c.evaluaciones]];
   for(const [titulo,items] of grupos){const section=document.createElement('section'),head=document.createElement('h3');head.textContent=titulo;section.append(head);
+   const actividades=titulo==='Actividades',edicion=p.rol==='DOCENTE'&&p.actividadesEdicion===true;
+   if(actividades&&edicion)formularioActividad(section,c);
    if(!Array.isArray(items)||!items.length){const empty=document.createElement('p');empty.textContent='No hay registros disponibles.';section.append(empty)}
-   else for(const m of items){const line=document.createElement('p');line.textContent=m.titulo+(m.estado?' · '+m.estado:typeof m.publicado==='boolean'?' · '+(m.publicado?'Publicado':'Borrador'):'');section.append(line)}
+   else for(const m of items){if(actividades){filaActividad(section,c,m,edicion);continue}const line=document.createElement('p');line.textContent=m.titulo+(m.estado?' · '+m.estado:typeof m.publicado==='boolean'?' · '+(m.publicado?'Publicado':'Borrador'):'');section.append(line)}
    a.append(section)
   }
   root.append(a)
