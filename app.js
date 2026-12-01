@@ -42,12 +42,13 @@ function show(p){
  const root=el('cursos');root.replaceChildren();if(!p.cursos.length){root.textContent='No hay cursos asignados.';return}
  for(const c of p.cursos){
   const a=document.createElement('article'),h=document.createElement('h2'),d=document.createElement('p');h.textContent=c.titulo;d.textContent=c.descripcion;a.append(h,d);
-  const grupos=[['Biblioteca',c.materiales],['Actividades',c.actividades],['Evaluaciones',c.evaluaciones],...(p.calificacionesHabilitadas===true?[['Calificaciones',[]]]:[]),...(p.asistenciaHabilitada===true?[['Asistencia',[]]]:[])];
+  const grupos=[['Biblioteca',c.materiales],['Actividades',c.actividades],['Evaluaciones',c.evaluaciones],...(p.calificacionesHabilitadas===true?[['Calificaciones',[]]]:[]),...(p.asistenciaHabilitada===true?[['Asistencia',[]]]:[]),...(p.certificadosDemoHabilitados===true?[['Certificados',[]]]:[])];
   for(const [titulo,items] of grupos){const section=document.createElement('section'),head=document.createElement('h3');head.textContent=titulo;section.append(head);
    const actividades=titulo==='Actividades',edicion=p.rol==='DOCENTE'&&p.actividadesEdicion===true;
    if(titulo==='Evaluaciones'&&p.evaluacionesHabilitadas===true){renderEvaluaciones(section,c,p);a.append(section);continue}
    if(titulo==='Calificaciones'){renderCalificaciones(section,c,p);a.append(section);continue}
    if(titulo==='Asistencia'){renderAsistencia(section,c,p);a.append(section);continue}
+   if(titulo==='Certificados'){renderCertificadosDemo(section,c,p);a.append(section);continue}
    if(actividades&&edicion)formularioActividad(section,c);
    if(!Array.isArray(items)||!items.length){const empty=document.createElement('p');empty.textContent='No hay registros disponibles.';section.append(empty)}
    else for(const m of items){if(actividades){filaActividad(section,c,m,edicion,p.actividadesGestion===true,p.entregasHabilitadas===true,p.rol);continue}const line=document.createElement('p');line.textContent=m.titulo+(m.estado?' · '+m.estado:typeof m.publicado==='boolean'?' · '+(m.publicado?'Publicado':'Borrador'):'');section.append(line)}
@@ -146,4 +147,23 @@ function renderAsistencia(section,c,p){
  btn(menu,docente?'Ver registro de asistencia':'Ver mi asistencia',()=>cargar('historial'));if(docente)btn(menu,'Registrar encuentro',()=>cargar('crear'));
 }
 
+function instalarVerificadorDemo(){
+ const login=el('login'),box=crearElemento('section');box.append(crearElemento('h2','Verificar certificado de demostración'),crearElemento('p','Consulta de prueba. No acredita formación, asistencia ni aprobación.'));const f=crearElemento('form'),codigo=campo(f,'Código de verificación','text',64),b=crearElemento('button','Verificar código'),res=crearElemento('p');b.type='submit';f.append(b);box.append(f,res);login.append(box);
+ f.onsubmit=async ev=>{ev.preventDefault();if(!/^[a-f0-9]{64}$/.test(codigo.value.trim())){res.textContent='Código inválido.';return}b.disabled=true;try{const r=await api('certificados/verificar-demo',{codigo:codigo.value.trim()});res.textContent=r.valido?'Registro de demostración activo · '+r.numero+' · '+r.fecha+' · SIN VALIDEZ ACADÉMICA':'Código no vigente o inexistente.'}catch(e){res.textContent=e.message}finally{b.disabled=false}};
+ const match=location.hash.match(/^#certificado-demo=([a-f0-9]{64})$/);if(match){codigo.value=match[1];history.replaceState(null,'',location.pathname+location.search)}
+}
+function descargarCertificadoDemo(r){
+ const d=document.implementation.createHTMLDocument('Certificado de demostración');const style=d.createElement('style');style.textContent='body{font:18px system-ui;color:#142b45;background:white;padding:30px}main{border:6px double #142b45;padding:30px;text-align:center}h1{color:#a41935}p{overflow-wrap:anywhere} .marca{font-weight:800;font-size:24px;color:#a41935;border:3px solid;padding:12px}@page{size:A4 landscape}';d.head.append(style);const main=d.createElement('main');d.body.append(main);for(const [tag,value] of [['h1','CERTIFICADO DE DEMOSTRACIÓN'],['p','Aula Virtual HISJB · Comité de Docencia e Investigación'],['p','MODELO FICTICIO — SIN VALIDEZ ACADÉMICA'],['h2',r.curso],['p','Identificador ficticio: '+r.alumno_id],['p','Número: '+r.id],['p','Fecha: '+r.fecha.slice(0,10)],['p','Código: '+r.codigo],['p','Este documento no certifica aprobación, asistencia ni participación real.']]){const x=d.createElement(tag);x.textContent=value;if(value.startsWith('MODELO'))x.className='marca';main.append(x)}const link=d.createElement('a');link.href=location.origin+'/#certificado-demo='+r.codigo;link.textContent='Consultar estado de demostración';main.append(link);const blob=new Blob(['<!doctype html>'+d.documentElement.outerHTML],{type:'text/html;charset=utf-8'}),url=URL.createObjectURL(blob),a=crearElemento('a');a.href=url;a.download='HISJB-Certificado-DEMO.html';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function renderCertificadosDemo(section,c,p){
+ const n=generation,doc=p.rol==='DOCENTE',box=crearElemento('div'),b=crearElemento('button',doc?'Gestionar certificados de prueba':'Ver mis certificados de prueba');b.type='button';section.append(crearElemento('p','Solo demostraciones sin validez académica. La emisión oficial queda reservada a administración.'),b,box);const vigente=()=>n===generation&&box.isConnected;
+ const call=(op,args={})=>api('certificados/'+op,{cursoId:c.id,...args});
+ const btn=(parent,t,fn)=>{const b=crearElemento('button',t);b.type='button';b.onclick=fn;parent.append(b);return b};
+ async function cargar(){b.disabled=true;box.replaceChildren(crearElemento('p','Consultando…'));try{const r=await call('listar');if(!vigente())return;box.replaceChildren();if(doc){const f=crearElemento('form'),label=crearElemento('label','Alumno de prueba'),s=crearElemento('select');const vac=crearElemento('option','Seleccionar…');vac.value='';s.required=true;s.append(vac);for(const id of r.alumnos){const o=crearElemento('option',id);o.value=id;s.append(o)}label.append(s);const emitir=crearElemento('button','Emitir demostración');emitir.type='submit';f.append(label,emitir);box.append(f);f.onsubmit=async ev=>{ev.preventDefault();if(!f.reportValidity()||!confirm('¿Emitir una demostración sin validez académica?'))return;emitir.disabled=true;try{await call('emitir-demo',{alumnoId:s.value,confirmacion:true});if(vigente())await cargar()}catch(e){if(vigente())el('estado').textContent=e.message}finally{emitir.disabled=false}}}
+ if(!r.certificados.length)box.append(crearElemento('p','No hay certificados de demostración.'));for(const cert of r.certificados){const card=crearElemento('section');card.append(crearElemento('h4','Demostración · '+cert.curso),crearElemento('p',cert.id+' · '+cert.estado+' · '+cert.fecha.slice(0,10)));if(doc)card.append(crearElemento('p',cert.alumno_id));if(cert.estado==='EMITIDO'){card.append(crearElemento('p','Código de prueba: '+cert.codigo));btn(card,'Descargar modelo HTML',()=>descargarCertificadoDemo(cert));const a=crearElemento('a','Verificar demostración');a.href=location.origin+'/#certificado-demo='+cert.codigo;a.target='_blank';a.rel='noopener noreferrer';card.append(a);if(doc)btn(card,'Revocar demostración',async()=>{if(!confirm('¿Revocar este registro ficticio?'))return;try{await call('revocar-demo',{id:cert.id,alumnoId:cert.alumno_id,version:cert.version,confirmacion:true});if(vigente())await cargar()}catch(e){if(vigente())el('estado').textContent=e.message}})}box.append(card)}
+ }catch(e){if(vigente())box.replaceChildren(crearElemento('p',e.message))}finally{b.disabled=false}}
+ b.onclick=cargar;
+}
+
+instalarVerificadorDemo();
 start();
